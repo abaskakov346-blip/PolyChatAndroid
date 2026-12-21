@@ -1,7 +1,9 @@
 ﻿package com.polychat.app.data
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlin.random.Random
 
 class ChatRepository(
     private val db: AppDatabase,
@@ -212,18 +214,29 @@ class ChatRepository(
     private suspend fun generateReply(character: CharacterEntity): Result<Unit> {
         val history = db.messageDao().listForCharacter(character.id)
         val settings = settingsStore.settings.first()
-        val system = buildSystemPrompt(character)
-        val dtoMessages = buildList {
-            add(ChatMessageDto("system", system))
-            history.takeLast(40).forEach { m ->
-                val role = if (m.role == "assistant") "assistant" else "user"
-                add(ChatMessageDto(role, m.content))
+        val lastUserText = history.lastOrNull { it.role == "user" }?.content.orEmpty()
+
+        val reply: String = if (settings.useLocalAi || settings.apiKey.isBlank()) {
+            delay(600L + Random.nextLong(900L))
+            LocalAiEngine.reply(character, history, lastUserText)
+        } else {
+            val system = buildSystemPrompt(character)
+            val dtoMessages = buildList {
+                add(ChatMessageDto("system", system))
+                history.takeLast(40).forEach { m ->
+                    val role = if (m.role == "assistant") "assistant" else "user"
+                    add(ChatMessageDto(role, m.content))
+                }
+            }
+            runCatching { api.complete(settings, dtoMessages) }.getOrElse {
+                // Если API недоступен — бот всё равно ответит встроенным ИИ.
+                delay(500L)
+                LocalAiEngine.reply(character, history, lastUserText)
             }
         }
-        return runCatching {
-            val reply = api.complete(settings, dtoMessages)
-            db.messageDao().insert(MessageEntity(characterId = character.id, role = "assistant", content = reply))
-        }
+
+        db.messageDao().insert(MessageEntity(characterId = character.id, role = "assistant", content = reply))
+        return Result.success(Unit)
     }
 
     private fun buildSystemPrompt(c: CharacterEntity): String {

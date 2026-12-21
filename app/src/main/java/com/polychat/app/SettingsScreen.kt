@@ -1,4 +1,4 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+﻿@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 
 package com.polychat.app
 
@@ -10,15 +10,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -30,12 +33,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.polychat.app.ui.MainViewModel
+import com.polychat.app.ui.theme.Purple
+import com.polychat.app.ui.theme.Surface2
+import com.polychat.app.ui.theme.TextPrimary
+import com.polychat.app.ui.theme.TextSecondary
 
 @Composable
-fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
+fun SettingsScreen(vm: MainViewModel, onBack: (() -> Unit)? = null) {
     val settings by vm.settings.collectAsState()
     var baseUrl by rememberSaveable { mutableStateOf("") }
     var apiKey by rememberSaveable { mutableStateOf("") }
@@ -52,11 +61,16 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("Настройки", fontWeight = FontWeight.SemiBold) },
+                title = { Text("Настройки", fontWeight = FontWeight.SemiBold, color = TextPrimary) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад") }
+                    if (onBack != null) {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад", tint = TextPrimary)
+                        }
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
             )
@@ -71,13 +85,14 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                "Подключение к ИИ (OpenAI-совместимый API)",
-                style = MaterialTheme.typography.titleMedium
+                "Подключение ИИ (OpenAI-совместимый API)",
+                style = MaterialTheme.typography.titleMedium,
+                color = TextPrimary
             )
             Text(
-                "Работает с OpenAI, OpenRouter, LM Studio, Ollama (с совместимым endpoint) и другими сервисами. " +
-                        "Без ключа персонажи не смогут отвечать.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                "Подойдёт OpenAI, OpenRouter, LM Studio, Ollama (совместимый endpoint) и любой другой провайдер. " +
+                    "В приложении нет рекламы, подписок и встроенных лимитов. Настройки хранятся только на этом устройстве.",
+                color = TextSecondary,
                 style = MaterialTheme.typography.bodyMedium
             )
 
@@ -92,7 +107,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
             OutlinedTextField(
                 value = apiKey,
                 onValueChange = { apiKey = it },
-                label = { Text("API ключ") },
+                label = { Text("API-ключ") },
                 placeholder = { Text("sk-...") },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true
@@ -106,24 +121,32 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
                 singleLine = true
             )
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(4.dp))
             Button(
-                onClick = { vm.saveSettings(baseUrl, apiKey, model) { onBack() } },
-                modifier = Modifier.fillMaxWidth()
+                onClick = { vm.saveSettings(baseUrl, apiKey, model) { onBack?.invoke() } },
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Purple, contentColor = Color.White)
             ) {
-                Text("Сохранить")
+                Text("Сохранить", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             }
 
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Примеры:\n" +
-                        "• OpenAI: https://api.openai.com/v1/  модель gpt-4o-mini\n" +
-                        "• OpenRouter: https://openrouter.ai/api/v1/  модель openai/gpt-4o-mini\n" +
-                        "• Ollama: http://10.0.2.2:11434/v1/  модель llama3.1 (эмулятор)\n\n" +
-                        "Приложение без рекламы и без ограничений.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall
-            )
+            Spacer(Modifier.height(4.dp))
+            Surface(color = Surface2, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp)) {
+                    Text("Примеры", fontWeight = FontWeight.SemiBold, color = TextPrimary, fontSize = 14.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "• OpenAI: https://api.openai.com/v1/  ·  модель gpt-4o-mini\n" +
+                            "• OpenRouter: https://openrouter.ai/api/v1/  ·  модель openai/gpt-4o-mini\n" +
+                            "• Ollama (локально): http://10.0.2.2:11434/v1/  ·  модель llama3.1\n\n" +
+                            "Сообщения отправляются только на выбранный тобой API-endpoint.",
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                        lineHeight = 18.sp
+                    )
+                }
+            }
         }
     }
 }

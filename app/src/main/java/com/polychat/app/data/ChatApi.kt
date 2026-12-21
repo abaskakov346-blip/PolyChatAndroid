@@ -1,4 +1,4 @@
-package com.polychat.app.data
+﻿package com.polychat.app.data
 
 import com.google.gson.annotations.SerializedName
 import okhttp3.OkHttpClient
@@ -8,6 +8,7 @@ import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.http.Body
 import retrofit2.http.Header
 import retrofit2.http.POST
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 data class ChatMessageDto(
@@ -64,16 +65,29 @@ class ChatApiClient {
 
     suspend fun complete(settings: ApiSettings, messages: List<ChatMessageDto>): String {
         val key = settings.apiKey.trim()
-        require(key.isNotEmpty()) { "API ключ не задан. Открой Настройки и укажи ключ." }
-        val response = apiFor(settings.baseUrl).chatCompletions(
-            authorization = "Bearer $key",
-            body = ChatCompletionRequest(
-                model = settings.model.ifBlank { "gpt-4o-mini" },
-                messages = messages
+        require(key.isNotEmpty()) { "Не указан API-ключ. Открой «Профиль → Настройки API» и добавь ключ." }
+        val response = try {
+            apiFor(settings.baseUrl).chatCompletions(
+                authorization = "Bearer $key",
+                body = ChatCompletionRequest(
+                    model = settings.model.ifBlank { "gpt-4o-mini" },
+                    messages = messages
+                )
             )
-        )
+        } catch (e: retrofit2.HttpException) {
+            val body = runCatching { e.response()?.errorBody()?.string()?.take(300) }.getOrNull()
+            val hint = when (e.code()) {
+                401, 403 -> "Проверь API-ключ и доступ к модели."
+                404 -> "Проверь Base URL и название модели."
+                429 -> "Провайдер ограничил частоту запросов или закончилась квота."
+                else -> "Ошибка запроса к API."
+            }
+            throw IOException("HTTP ${e.code()}: $hint${if (!body.isNullOrBlank()) " $body" else ""}", e)
+        } catch (e: Exception) {
+            throw IOException(e.message ?: "Ошибка сети или API", e)
+        }
         return response.choices.firstOrNull()?.message?.content?.trim().orEmpty()
-            .ifEmpty { "(пустой ответ модели)" }
+            .ifEmpty { "(пустой ответ от модели)" }
     }
 
     private fun normalizeBaseUrl(url: String): String {

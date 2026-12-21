@@ -1,4 +1,4 @@
-package com.polychat.app.data
+﻿package com.polychat.app.data
 
 import androidx.room.Dao
 import androidx.room.Delete
@@ -30,6 +30,12 @@ interface CharacterDao {
 
     @Query("SELECT COUNT(*) FROM characters")
     suspend fun count(): Int
+
+    @Query("UPDATE characters SET isFollowing = :following WHERE id = :id")
+    suspend fun setFollowing(id: Long, following: Boolean)
+
+    @Query("UPDATE characters SET chatCount = chatCount + 1 WHERE id = :id")
+    suspend fun incrementChatCount(id: Long)
 }
 
 @Dao
@@ -48,4 +54,13 @@ interface MessageDao {
 
     @Query("SELECT * FROM messages WHERE characterId = :characterId ORDER BY timestamp DESC LIMIT 1")
     suspend fun lastForCharacter(characterId: Long): MessageEntity?
+
+    @Query("DELETE FROM messages WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("UPDATE messages SET content = :content WHERE id = :id")
+    suspend fun updateContent(id: Long, content: String)
+
+    @Query("SELECT characterId FROM messages GROUP BY characterId ORDER BY MAX(timestamp) DESC")
+    fun observeCharacterIdsWithMessages(): Flow<List<Long>>
 }

@@ -1,44 +1,33 @@
-# PolyChat (Android)
+﻿# PolyChatAndroid
 
-Android-приложение для чата с ИИ-персонажами (аналог Polybuzz/Poly.AI), **без рекламы и без ограничений**.
+Android app inspired by Polybuzz-style character chat apps, with **no ads and no built-in limits/subscriptions**.
 
-## Возможности
-- Список персонажей и личные чаты
-- Создание / редактирование / удаление своих персонажей
-- Настройка имени, описания, характера, приветствия и системных инструкций
-- История чатов сохраняется локально (Room)
-- Подключение к любому **OpenAI-совместимому API** (OpenAI, OpenRouter, LM Studio, Ollama и др.)
-- Без рекламы, без платных лимитов, без подписок
+## What it includes
+- Character discovery (Explore) with search and tag filters
+- Chats list
+- Character creation/editing (name, tagline, persona, greeting, tags, avatar color)
+- Local chat history (Room)
+- OpenAI-compatible API settings (OpenAI, OpenRouter, LM Studio, Ollama-compatible endpoints, etc.)
+- Typing indicator, regenerate last reply, clear chat, delete character
 
-## Как собрать
-1. Открой папку `PolyChatAndroid` в **Android Studio** (Hedgehog+ / Koala+).
-2. Дождись синхронизации Gradle.
-3. Запусти на устройстве или эмуляторе (minSdk 26).
+## Build
+1. Open `PolyChatAndroid` in Android Studio.
+2. Let Gradle sync.
+3. Run on device/emulator (minSdk 26).
 
-Если Gradle wrapper jar отсутствует, Android Studio предложит использовать локальный Gradle или сгенерировать wrapper (Gradle > Wrapper).
+If Gradle wrapper jar is missing, use Android Studio's Gradle sync or generate a wrapper with a locally installed Gradle.
 
-Сборка из командной строки (если установлен Gradle):
-```bash
-gradle wrapper
-./gradlew assembleDebug
-```
+## API setup (in app Settings)
+- **Base URL**: API base URL
+- **API key**: provider key
+- **Model**: model name
 
-## Настройка ИИ
-В приложении открой **Настройки** (иконка шестерёнки) и укажи:
-- **Base URL** — базовый URL API
-- **API ключ** — ключ доступа
-- **Модель** — имя модели
+Examples:
+- OpenAI: `https://api.openai.com/v1/` , model `gpt-4o-mini`
+- OpenRouter: `https://openrouter.ai/api/v1/` , model `openai/gpt-4o-mini`
+- Ollama (local): `http://10.0.2.2:11434/v1/` , model `llama3.1`
 
-Примеры:
-- OpenAI: `https://api.openai.com/v1/` , модель `gpt-4o-mini`
-- OpenRouter: `https://openrouter.ai/api/v1/` , модель `openai/gpt-4o-mini`
-- Ollama (на эмуляторе): `http://10.0.2.2:11434/v1/` , модель `llama3.1`
-
-## Структура
-- `app/src/main/java/com/polychat/app/` — UI (Jetpack Compose) и экраны
-- `app/src/main/java/com/polychat/app/data/` — Room, DataStore, API-клиент, репозиторий
-- `app/build.gradle.kts` — зависимости
-
-## Примечания
-- Ключ API хранится локально в DataStore на устройстве.
-- Ответы генерируются выбранной вами моделью; приложение только отправляет запросы к указанному API.
+## Notes
+- API settings are stored locally on device (DataStore).
+- The app sends messages only to the API endpoint you configure.
+- No ads, no paywall, no message limits are implemented by this app.

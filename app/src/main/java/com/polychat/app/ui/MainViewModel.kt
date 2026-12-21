@@ -52,9 +52,15 @@ class MainViewModel(
         viewModelScope.launch { repo.ensureSeed() }
     }
 
-    fun saveSettings(baseUrl: String, apiKey: String, model: String, onDone: () -> Unit = {}) {
+    fun saveSettings(
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        useLocalAi: Boolean,
+        onDone: () -> Unit = {}
+    ) {
         viewModelScope.launch {
-            settingsStore.save(baseUrl, apiKey, model)
+            settingsStore.save(baseUrl, apiKey, model, useLocalAi)
             onDone()
         }
     }

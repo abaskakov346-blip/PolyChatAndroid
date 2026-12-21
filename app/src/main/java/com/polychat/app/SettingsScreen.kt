@@ -4,11 +4,13 @@ package com.polychat.app
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -22,6 +24,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -32,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -49,13 +54,15 @@ fun SettingsScreen(vm: MainViewModel, onBack: (() -> Unit)? = null) {
     var baseUrl by rememberSaveable { mutableStateOf("") }
     var apiKey by rememberSaveable { mutableStateOf("") }
     var model by rememberSaveable { mutableStateOf("") }
+    var useLocalAi by rememberSaveable { mutableStateOf(true) }
     var loaded by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(settings.baseUrl, settings.apiKey, settings.model, loaded) {
+    LaunchedEffect(settings.baseUrl, settings.apiKey, settings.model, settings.useLocalAi, loaded) {
         if (!loaded) {
             baseUrl = settings.baseUrl
             apiKey = settings.apiKey
             model = settings.model
+            useLocalAi = settings.useLocalAi
             loaded = true
         }
     }
@@ -96,6 +103,35 @@ fun SettingsScreen(vm: MainViewModel, onBack: (() -> Unit)? = null) {
                 style = MaterialTheme.typography.bodyMedium
             )
 
+            Surface(color = Surface2, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Встроенный PolyChat AI", fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "Отвечает сразу, офлайн и без ключа. Выключи, чтобы использовать только API.",
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Switch(
+                        checked = useLocalAi,
+                        onCheckedChange = { useLocalAi = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = Purple,
+                            uncheckedThumbColor = TextSecondary,
+                            uncheckedTrackColor = Color(0xFF2A2A33)
+                        )
+                    )
+                }
+            }
+
             OutlinedTextField(
                 value = baseUrl,
                 onValueChange = { baseUrl = it },
@@ -123,7 +159,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: (() -> Unit)? = null) {
 
             Spacer(Modifier.height(4.dp))
             Button(
-                onClick = { vm.saveSettings(baseUrl, apiKey, model) { onBack?.invoke() } },
+                onClick = { vm.saveSettings(baseUrl, apiKey, model, useLocalAi) { onBack?.invoke() } },
                 modifier = Modifier.fillMaxWidth().height(50.dp),
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Purple, contentColor = Color.White)

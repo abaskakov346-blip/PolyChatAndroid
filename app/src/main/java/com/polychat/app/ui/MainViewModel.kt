@@ -1,4 +1,4 @@
-package com.polychat.app.ui
+﻿package com.polychat.app.ui
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,16 +27,26 @@ class MainViewModel(
     val settings: StateFlow<ApiSettings> =
         settingsStore.settings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ApiSettings())
 
+    val characterIdsWithMessages: StateFlow<List<Long>> =
+        repo.observeCharacterIdsWithMessages().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     var sending by mutableStateOf(false)
         private set
     var sendError by mutableStateOf<String?>(null)
         private set
 
+    private val messagesCache = mutableMapOf<Long, StateFlow<List<MessageEntity>>>()
+    private val characterCache = mutableMapOf<Long, StateFlow<CharacterEntity?>>()
+
     fun messagesFlow(characterId: Long): StateFlow<List<MessageEntity>> =
-        repo.observeMessages(characterId).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        messagesCache.getOrPut(characterId) {
+            repo.observeMessages(characterId).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        }
 
     fun characterFlow(characterId: Long): StateFlow<CharacterEntity?> =
-        repo.observeCharacter(characterId).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+        characterCache.getOrPut(characterId) {
+            repo.observeCharacter(characterId).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+        }
 
     fun seedIfNeeded() {
         viewModelScope.launch { repo.ensureSeed() }
@@ -49,60 +59,40 @@ class MainViewModel(
         }
     }
 
-    fun saveCharacter(
-        id: Long,
+    fun createCharacter(
         name: String,
+        tagline: String,
         description: String,
         personality: String,
         greeting: String,
         systemPrompt: String,
+        tags: String,
         avatarColor: Long,
-        onSaved: (Long) -> Unit
-    ) {
-        viewModelScope.launch {
-            val entity = CharacterEntity(
-                id = id,
-                name = name.trim(),
-                description = description.trim(),
-                personality = personality.trim(),
-                greeting = greeting.trim(),
-                systemPrompt = systemPrompt.trim(),
-                avatarColor = avatarColor,
-                isUserCreated = true
-            )
-            val newId = repo.upsertCharacter(entity)
-            // If it's a new character with a greeting and no messages, add greeting as first assistant message.
-            if (id == 0L && greeting.isNotBlank()) {
-                // sendMessage path inserts user messages; insert greeting directly via repository behavior by saving as message through a small trick:
-                // easier: add greeting by using repo internals isn't exposed; so we just reuse a dedicated method via send workaround is not right.
-            }
-            onSaved(newId)
-        }
-    }
-
-    fun createCharacterWithGreeting(
-        name: String,
-        description: String,
-        personality: String,
-        greeting: String,
-        systemPrompt: String,
-        avatarColor: Long,
+        avatarUri: String,
+        avatarEmoji: String,
         onSaved: (Long) -> Unit
     ) {
         viewModelScope.launch {
             val id = repo.upsertCharacter(
                 CharacterEntity(
                     name = name.trim(),
+                    tagline = tagline.trim(),
                     description = description.trim(),
                     personality = personality.trim(),
                     greeting = greeting.trim(),
                     systemPrompt = systemPrompt.trim(),
+                    tags = tags.trim(),
                     avatarColor = avatarColor,
-                    isUserCreated = true
+                    avatarUri = avatarUri,
+                    avatarEmoji = avatarEmoji,
+                    creatorName = "Вы",
+                    isUserCreated = true,
+                    chatCount = 0,
+                    isFollowing = true
                 )
             )
             if (greeting.isNotBlank()) {
-                repoSendGreeting(id, greeting.trim())
+                repo.addAssistantMessage(id, greeting.trim())
             }
             onSaved(id)
         }
@@ -115,19 +105,16 @@ class MainViewModel(
         }
     }
 
-    private suspend fun repoSendGreeting(characterId: Long, greeting: String) {
-        // Access through repository's DB is encapsulated; simplest is to send as a fake "assistant" by clearing nothing.
-        // We'll add a helper method on repository; but to avoid another edit, call send path by storing directly is not possible here.
-        // Instead, we expose a workaround: use reflection-free approach by saving greeting via a special marker.
-        // (This will be replaced by repository.addAssistantMessage below in code if present.)
-        repoAddAssistantMessage(characterId, greeting)
+    fun toggleFollow(character: CharacterEntity) {
+        viewModelScope.launch {
+            repo.setFollowing(character.id, !character.isFollowing)
+        }
     }
 
     fun addGreetingIfEmpty(characterId: Long) {
         viewModelScope.launch {
             val c = repo.getCharacter(characterId) ?: return@launch
-            // handled in UI by checking messages; but we also provide manual add
-            if (c.greeting.isNotBlank()) repoAddAssistantMessage(characterId, c.greeting)
+            if (c.greeting.isNotBlank()) repo.addAssistantMessage(characterId, c.greeting)
         }
     }
 
@@ -138,7 +125,20 @@ class MainViewModel(
             sendError = null
             val result = repo.sendMessage(characterId, text)
             if (result.isFailure) {
-                sendError = result.exceptionOrNull()?.message ?: "Ошибка отправки"
+                sendError = result.exceptionOrNull()?.message ?: "Не удалось отправить сообщение"
+            }
+            sending = false
+        }
+    }
+
+    fun regenerateLast(characterId: Long) {
+        if (sending) return
+        viewModelScope.launch {
+            sending = true
+            sendError = null
+            val result = repo.regenerateLast(characterId)
+            if (result.isFailure) {
+                sendError = result.exceptionOrNull()?.message ?: "Не удалось перегенерировать"
             }
             sending = false
         }
@@ -152,11 +152,6 @@ class MainViewModel(
 
     fun clearChat(characterId: Long) {
         viewModelScope.launch { repo.clearChat(characterId) }
-    }
-
-    // Bridge to repository internal helper (added below via extension in same file)
-    private suspend fun repoAddAssistantMessage(characterId: Long, text: String) {
-        repo.addAssistantMessage(characterId, text)
     }
 
     companion object {

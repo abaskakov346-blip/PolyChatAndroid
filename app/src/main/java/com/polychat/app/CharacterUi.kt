@@ -85,9 +85,14 @@ fun rememberUriBitmap(uri: String?): ImageBitmap? {
             value = withContext(Dispatchers.IO) {
                 runCatching {
                     val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
-                    context.contentResolver.openInputStream(Uri.parse(uri))?.use { stream ->
-                        BitmapFactory.decodeStream(stream, null, opts)?.asImageBitmap()
+                    val stream = when {
+                        uri.startsWith("file:///android_asset/") ->
+                            context.assets.open(uri.removePrefix("file:///android_asset/"))
+                        uri.startsWith("asset://") ->
+                            context.assets.open(uri.removePrefix("asset://"))
+                        else -> context.contentResolver.openInputStream(Uri.parse(uri))
                     }
+                    stream?.use { BitmapFactory.decodeStream(it, null, opts)?.asImageBitmap() }
                 }.getOrNull()
             }
         }

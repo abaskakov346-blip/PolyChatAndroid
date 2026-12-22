@@ -19,6 +19,9 @@ interface CharacterDao {
     @Query("SELECT * FROM characters WHERE id = :id")
     suspend fun getById(id: Long): CharacterEntity?
 
+    @Query("SELECT * FROM characters WHERE name = :name LIMIT 1")
+    suspend fun getByName(name: String): CharacterEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(character: CharacterEntity): Long
 
@@ -30,6 +33,9 @@ interface CharacterDao {
 
     @Query("SELECT COUNT(*) FROM characters")
     suspend fun count(): Int
+
+    @Query("SELECT name FROM characters")
+    suspend fun getAllNames(): List<String>
 
     @Query("UPDATE characters SET isFollowing = :following WHERE id = :id")
     suspend fun setFollowing(id: Long, following: Boolean)

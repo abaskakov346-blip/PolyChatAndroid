@@ -132,8 +132,9 @@ class ChatRepository(
         val styleLine = when (chatStyle.lowercase()) {
             "neutral" -> "Tone: neutral, natural, calm."
             "friendly" -> "Tone: warm, friendly, supportive, cozy."
-            "romantic" -> "Tone: romantic, tender, affectionate, gentle chemistry."
-            "playful" -> "Tone: playful, teasing, witty, light banter."
+            "romantic" -> "Tone: romantic, tender, affectionate, gentle chemistry, longing."
+            "playful" -> "Tone: playful, teasing, witty, light banter, mischievous."
+            "spicy" -> "Tone: boldly flirty, daring, confident, teasing, strong chemistry and tension (but safe/non-explicit)."
             else -> "Tone: flirty, charming, playful, light romantic teasing."
         }
         val base = buildString {

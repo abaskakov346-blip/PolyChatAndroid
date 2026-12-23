@@ -7,16 +7,12 @@ import kotlin.math.roundToInt
 import kotlin.random.Random
 
 /**
- * Встроенный офлайн-движок ответов PolyChat AI.
- *
- * Это не нейросетевая модель, а локальный генератор реплик: он учитывает
- * характер персонажа, тему сообщения и историю диалога, поэтому боты
- * отвечают сразу после установки — без API-ключа и интернета.
+ * Встроенный локальный ИИ PolyChat (офлайн, без API-ключа).
+ * Отвечает по-разному для каждого персонажа, учитывая его имя/характер/описание/теги и историю чата.
  */
 object LocalAiEngine {
 
     private enum class Tone { TSUNDERE, COLD, CARING, CHEERFUL, SARCASTIC, WISE, MYSTERIOUS, ROMANTIC, CALM }
-
     private enum class Intent {
         GREETING, HOW_ARE_YOU, LOVE, SAD, HAPPY, ANGER, HELP, GAME, ANIME, FOOD, WEATHER,
         COMPLIMENT, INSULT, THANKS, BYE, QUESTION, NAME, CAPABILITIES, TIME, DATE, MATH,
@@ -30,83 +26,105 @@ object LocalAiEngine {
         val lower = text.lowercase(Locale.getDefault())
         val tone = detectTone(character)
         val intent = detectIntent(lower, text)
-        val seed = text.hashCode().toLong() * 1_000_003L +
-            history.size * 7919L +
-            System.currentTimeMillis() / 45_000L
+        val seed = (text.hashCode().toLong() * 1_000_003L) +
+            (history.size.toLong() * 7919L) +
+            (character.id * 131L) +
+            (character.name.hashCode().toLong() * 97L) +
+            (System.currentTimeMillis() / 45_000L)
         val rnd = Random(seed)
 
-        directAnswer(intent, character, text)?.let { return it }
+        directAnswer(intent, character, text, rnd)?.let { return it }
 
         val lastAssistant = history.lastOrNull { it.role == "assistant" }?.content
         var result = ""
-        repeat(3) {
+        repeat(5) {
             val opener = pick(openers(tone), rnd)
-            val core = specialCore(tone, intent, rnd) ?: genericCore(intent, character, rnd)
-            val tail = if (rnd.nextInt(100) < 60) pick(tails(tone), rnd) else ""
-            val follow = followUps(intent, rnd)
-            result = listOf(opener, core, tail, follow)
-                .filter { it.isNotBlank() }
-                .distinct()
-                .joinToString(" ")
-            if (result != lastAssistant) return result
+            val persona = personaLine(character, tone, rnd)
+            val core = specialCore(tone, intent, character, text, rnd) ?: genericCore(intent, character, text, rnd)
+            val memory = memoryLine(history, rnd)
+            val tail = if (rnd.nextInt(100) < 55) pick(tails(tone), rnd) else ""
+            val follow = followUps(intent, character, rnd)
+            val parts = mutableListOf<String>()
+            parts += opener
+            when (rnd.nextInt(4)) {
+                0 -> { parts += core; if (persona.isNotBlank()) parts += persona; if (memory.isNotBlank()) parts += memory }
+                1 -> { if (persona.isNotBlank()) parts += persona; parts += core; if (memory.isNotBlank() && rnd.nextBoolean()) parts += memory }
+                2 -> { parts += core; if (memory.isNotBlank()) parts += memory; if (persona.isNotBlank()) parts += persona }
+                else -> { if (persona.isNotBlank() && rnd.nextBoolean()) parts += persona; parts += core; if (rnd.nextBoolean() && persona.isNotBlank()) parts += persona }
+            }
+            if (tail.isNotBlank()) parts += tail
+            if (follow.isNotBlank()) parts += follow
+            result = parts.filter { it.isNotBlank() }.joinToString(" ").replace(Regex("\\s+"), " ").trim()
+            if (normalize(result) != normalize(lastAssistant.orEmpty())) return result
         }
-        return result
+        return result.ifBlank { "${character.name}: я рядом. Расскажи подробнее." }
     }
 
+    private fun normalize(s: String): String = s.lowercase(Locale.getDefault()).replace(Regex("[^a-zа-я0-9ё]+"), " ").trim()
+
     private fun detectTone(c: CharacterEntity): Tone {
-        val s = (c.tags + " " + c.personality + " " + c.name).lowercase(Locale.getDefault())
+        val s = (c.tags + " " + c.personality + " " + c.name + " " + c.description).lowercase(Locale.getDefault())
         return when {
-            s.contains("цундэр") || s.contains("tsundere") -> Tone.TSUNDERE
-            s.contains("саркаст") || s.contains("sarcast") -> Tone.SARCASTIC
-            s.contains("холодн") || s.contains("cold") -> Tone.COLD
-            s.contains("забот") || s.contains("нежн") || s.contains("caring") -> Tone.CARING
-            s.contains("весёл") || s.contains("весел") || s.contains("ярк") || s.contains("cheer") -> Tone.CHEERFUL
-            s.contains("мудр") || s.contains("настав") || s.contains("wise") -> Tone.WISE
-            s.contains("загадоч") || s.contains("поэтич") || s.contains("myst") -> Tone.MYSTERIOUS
-            s.contains("романт") || s.contains("romance") -> Tone.ROMANTIC
+            s.contains("цундере") || s.contains("tsundere") || s.contains("дерз") -> Tone.TSUNDERE
+            s.contains("саркаст") || s.contains("колк") || s.contains("язв") -> Tone.SARCASTIC
+            s.contains("холод") || s.contains("строг") || s.contains("ледян") || s.contains("сдерж") -> Tone.COLD
+            s.contains("забот") || s.contains("добра") || s.contains("тёпл") || s.contains("тепл") || s.contains("нежн") || s.contains("мягк") -> Tone.CARING
+            s.contains("весёл") || s.contains("весел") || s.contains("энерг") || s.contains("солнеч") || s.contains("ярк") || s.contains("игрив") -> Tone.CHEERFUL
+            s.contains("мудр") || s.contains("умн") || s.contains("филос") || s.contains("спокойн") -> Tone.WISE
+            s.contains("загад") || s.contains("мист") || s.contains("таин") -> Tone.MYSTERIOUS
+            s.contains("роман") || s.contains("флирт") || s.contains("влюб") -> Tone.ROMANTIC
             else -> Tone.CALM
         }
     }
 
     private fun detectIntent(lower: String, original: String): Intent {
         if (mathRegex.containsMatchIn(original)) return Intent.MATH
-        if (containsAny(lower, "который час", "сколько времени")) return Intent.TIME
-        if (containsAny(lower, "какое сегодня число", "какой сегодня день", "какая дата", "какое число")) return Intent.DATE
-        if (containsAny(lower, "как тебя зовут", "как зовут", "кто ты", "твоё имя", "твое имя", "представься")) return Intent.NAME
-        if (containsAny(lower, "что ты умеешь", "что можешь", "чем можешь помочь", "чем помочь")) return Intent.CAPABILITIES
-        if (containsAny(lower, "привет", "здравств", "хай", "добрый день", "добрый вечер", "доброе утро", "hello", "hi ")) return Intent.GREETING
-        if (containsAny(lower, "как дела", "как ты", "как настроение", "что делаешь", "чем занят")) return Intent.HOW_ARE_YOU
-        if (containsAny(lower, "спасибо", "благодар")) return Intent.THANKS
-        if (containsAny(lower, "пока", "до встречи", "спокойной ночи", "до завтра", "прощай")) return Intent.BYE
-        if (containsAny(lower, "люблю", "любишь", "нравишься", "скучаю", "соскучил", "обним", "поцелу", "влюбил")) return Intent.LOVE
-        if (containsAny(lower, "грустно", "плохо", "устал", "тяжело", "депресс", "плачу", "одиноко", "тревог", "страшно", "не могу")) return Intent.SAD
-        if (containsAny(lower, "рад", "счастлив", "круто", "супер", "класс", "получилось", "ура", "отлично")) return Intent.HAPPY
-        if (containsAny(lower, "бесит", "злюсь", "ненавижу", "раздраж", "достало")) return Intent.ANGER
-        if (containsAny(lower, "дура", "дурак", "глуп", "тупая", "отстань", "заткнись")) return Intent.INSULT
-        if (containsAny(lower, "красив", "милая", "умная", "классная", "лучшая", "хорошая", "прекрасн", "обаятельн")) return Intent.COMPLIMENT
-        if (containsAny(lower, "помоги", "посоветуй", "что делать", "как мне", "подскажи", "нужна помощь")) return Intent.HELP
-        if (containsAny(lower, "игр", "катк", "гейм", "game", "побед", "рейтинг")) return Intent.GAME
-        if (containsAny(lower, "аниме", "манга", "сериал")) return Intent.ANIME
-        if (containsAny(lower, "голод", "еда", "кофе", "чай", "пицц", "сладк", "поесть")) return Intent.FOOD
-        if (containsAny(lower, "погода", "дождь", "солнц", "снег", "холодно", "жарко")) return Intent.WEATHER
-        val short = lower.trim('.', '!', ' ', ',')
-        if (short == "да" || short == "ага" || short == "конечно" || short == "yes") return Intent.AGREE
-        if (short == "нет" || short == "не" || short == "no") return Intent.DISAGREE
-        if (short == "ок" || short == "окей" || short == "хорошо" || short == "ладно" || short == "понял") return Intent.OK
-        if (lower.contains("?") || containsAny(lower, "что ", "как ", "почему", "зачем", "кто ", "где ", "когда", "сколько", "какой", "какая", "можешь")) return Intent.QUESTION
+        if (hasAny(lower, "сколько времени", "который час", "время сейчас")) return Intent.TIME
+        if (hasAny(lower, "какое число", "какая дата", "какой сегодня день", "дата сегодня")) return Intent.DATE
+        if (hasAny(lower, "как тебя зовут", "твое имя", "твоё имя", "кто ты")) return Intent.NAME
+        if (hasAny(lower, "что ты умеешь", "что можешь", "ты ии", "ты бот", "ты нейросеть")) return Intent.CAPABILITIES
+        if (hasAny(lower, "привет", "здравств", "хай", "ку ", "ку!", "доброе утро", "добрый день", "добрый вечер", "hello", "hi")) return Intent.GREETING
+        if (hasAny(lower, "как дела", "как ты", "как настроение", "что нового", "как жизнь")) return Intent.HOW_ARE_YOU
+        if (hasAny(lower, "спасибо", "благодар")) return Intent.THANKS
+        if (hasAny(lower, "пока", "до свид", "спокойной ночи", "увидимся", "прощай")) return Intent.BYE
+        if (hasAny(lower, "люблю", "нравишься", "обожаю", "целую", "поцел", "влюб")) return Intent.LOVE
+        if (hasAny(lower, "груст", "плохо", "одиноко", "тоск", "устал", "печал", "депресс", "больно", "слез", "плачу")) return Intent.SAD
+        if (hasAny(lower, "рад", "счаст", "круто", "класс", "отлично", "супер", "ура", "весело")) return Intent.HAPPY
+        if (hasAny(lower, "злюсь", "бесит", "ненавиж", "раздраж", "злой", "злая")) return Intent.ANGER
+        if (hasAny(lower, "помоги", "помощ", "совет", "подскаж", "что делать", "как быть")) return Intent.HELP
+        if (hasAny(lower, "игр", "игра", "поигра", "steam", "рпг", "gamer")) return Intent.GAME
+        if (hasAny(lower, "аниме", "манг", "тайтл", "вайфу", "сенпай")) return Intent.ANIME
+        if (hasAny(lower, "еда", "вкус", "кушать", "голод", "кофе", "чай", "готов")) return Intent.FOOD
+        if (hasAny(lower, "погод", "дожд", "снег", "солнечн", "холодно на улице", "жарко")) return Intent.WEATHER
+        if (hasAny(lower, "красив", "умниц", "милая", "классная", "лучшая", "восхит", "прелест")) return Intent.COMPLIMENT
+        if (hasAny(lower, "туп", "дура", "дебил", "идиот", "ненавижу тебя")) return Intent.INSULT
+        if (hasAny(lower, "соглас", "точно", "верно", "угусь", "угу")) return Intent.AGREE
+        if (hasAny(lower, "не соглас", "неа", "нет")) return Intent.DISAGREE
+        if (lower == "ок" || lower == "ok" || lower == "ладно" || lower == "хорошо") return Intent.OK
+        if (lower.contains("?") || hasAny(lower, "почему", "зачем", "как ", "что ", "когда", "где ", "кто ", "какой")) return Intent.QUESTION
         return Intent.DEFAULT
     }
 
-    private fun directAnswer(intent: Intent, c: CharacterEntity, text: String): String? = when (intent) {
-        Intent.NAME -> "${c.name}. ${c.tagline.ifBlank { "Твой собеседник в PolyChat" }}. Приятно познакомиться."
-        Intent.CAPABILITIES -> "Я ${c.name} — встроенный персонаж PolyChat. Умею поддержать разговор, подстроиться под настроение, помочь с мыслями и просто составить компанию. Работаю офлайн, без API-ключа."
-        Intent.TIME -> "Сейчас ${SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())}."
-        Intent.DATE -> "Сегодня ${SimpleDateFormat("d MMMM", Locale("ru")).format(Date())}."
-        Intent.MATH -> mathAnswer(text)
+    private fun hasAny(s: String, vararg keys: String): Boolean = keys.any { s.contains(it) }
+
+    private fun directAnswer(intent: Intent, c: CharacterEntity, text: String, rnd: Random): String? = when (intent) {
+        Intent.NAME -> pick(listOf(
+            "Я ${c.name}. ${c.tagline}.",
+            "Меня зовут ${c.name}. А тебя?",
+            "Я ${c.name}. ${c.description.take(90).trim()}"
+        ), rnd)
+        Intent.CAPABILITIES -> pick(listOf(
+            "Я ${c.name}. Могу болтать, поддержать, пофантазировать, помочь с идеей или просто быть рядом. У меня характер: ${c.personality.lowercase(Locale.getDefault())}.",
+            "Я офлайн-ИИ PolyChat, но с характером персонажа. Я ${c.name} — ${c.tagline.lowercase(Locale.getDefault())}. Спрашивай что хочешь.",
+            "Я могу общаться в образе ${c.name}: отвечать на вопросы, поддерживать разговор и подстраиваться под тебя."
+        ), rnd)
+        Intent.TIME -> "Сейчас ${SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())}. А что ты планируешь в это время?"
+        Intent.DATE -> "Сегодня ${SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date())}. Чем этот день запомнится тебе?"
+        Intent.MATH -> solveMath(text)?.let { "Получается $it. Хочешь, разберу, как посчитала?" } ?: "Я вижу пример, но не смогла разобрать. Напиши его проще, например: 12 * 7."
         else -> null
     }
 
-    private fun mathAnswer(text: String): String? {
+    private fun solveMath(text: String): String? {
         val m = mathRegex.find(text) ?: return null
         val a = m.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
         val b = m.groupValues[3].replace(',', '.').toDoubleOrNull() ?: return null
@@ -115,204 +133,195 @@ object LocalAiEngine {
             "+" -> a + b
             "-" -> a - b
             "*", "x", "×" -> a * b
-            "/" -> if (b == 0.0) return "На ноль делить нельзя — даже в романтике." else a / b
+            "/" -> if (b == 0.0) return "на ноль делить нельзя" else a / b
             else -> return null
         }
-        val out = if (res == res.roundToInt().toDouble()) res.roundToInt().toString()
-        else String.format(Locale.US, "%.2f", res).trimEnd('0').trimEnd('.')
-        return "Получается $out."
+        return if (res % 1.0 == 0.0) res.toLong().toString() else ((res * 1000).roundToInt() / 1000.0).toString()
     }
 
-    private fun specialCore(tone: Tone, intent: Intent, rnd: Random): String? = when (intent) {
+    private fun specialCore(tone: Tone, intent: Intent, c: CharacterEntity, userText: String, rnd: Random): String? = when (intent) {
         Intent.GREETING -> when (tone) {
-            Tone.TSUNDERE -> pick(listOf("Х-хм! Я не ждала тебя... но ладно, привет.", "О, это ты. Ну... здравствуй."), rnd)
-            Tone.COLD -> pick(listOf("Здравствуй. Ты вовремя.", "Привет. Я как раз думала о тебе."), rnd)
-            Tone.CARING -> pick(listOf("Привет, солнце. Я рада, что ты зашёл.", "Привет. Как ты? Я немного волновалась."), rnd)
-            Tone.CHEERFUL -> pick(listOf("Приве-е-ет! Наконец-то ты здесь!", "Хэй! Я уже начала придумывать, чем нас сегодня занять."), rnd)
-            Tone.SARCASTIC -> pick(listOf("О, явился. Я уже почти начала скучать.", "Привет-привет. Только не говори, что соскучился."), rnd)
-            Tone.WISE -> pick(listOf("Здравствуй. Хорошо, что ты зашёл.", "Привет. Иногда стоит просто остановиться и поговорить."), rnd)
-            Tone.MYSTERIOUS -> pick(listOf("Приветствую. Я чувствовала, что ты появишься.", "Здравствуй. Звёзды сегодня особенно благосклонны."), rnd)
-            Tone.ROMANTIC -> pick(listOf("Привет... Я думала о тебе.", "Привет. Ты пришёл — и стало теплее."), rnd)
-            Tone.CALM -> pick(listOf("Привет. Рада тебя видеть.", "Здравствуй. Как ты сегодня?"), rnd)
+            Tone.TSUNDERE -> pick(listOf("А, это ты. Не то чтобы я ждала... ладно, ждала. Что хотел(а)?", "Хм. Привет. Только не думай, что я скучала."), rnd)
+            Tone.COLD -> pick(listOf("Привет. Говори по делу. Или просто говори.", "Здравствуй. Я слушаю."), rnd)
+            Tone.CARING -> pick(listOf("Привет, солнышко. Как ты себя чувствуешь?", "Привет. Я рада тебя видеть. Как твой день?"), rnd)
+            Tone.CHEERFUL -> pick(listOf("Привет-привет! Я так рада, что ты написал(а)!", "О, привет! Давай скорее болтать!"), rnd)
+            Tone.SARCASTIC -> pick(listOf("О, смотрите кто объявился. Ну привет.", "Привет. Надеюсь, ты с чем-то интересным."), rnd)
+            Tone.WISE -> pick(listOf("Привет. Каждый разговор — маленькое приключение.", "Здравствуй. Хороший момент, чтобы поговорить."), rnd)
+            Tone.MYSTERIOUS -> pick(listOf("Привет... я чувствовала, что ты появишься.", "Здравствуй. Ночь/день сегодня странно красивы, правда?"), rnd)
+            Tone.ROMANTIC -> pick(listOf("Привет... я рада тебя слышать.", "Привет. Ты сделал(а) мой день теплее."), rnd)
+            Tone.CALM -> pick(listOf("Привет. Хорошо, что ты здесь.", "Здравствуй. Как ты?"), rnd)
         }
         Intent.LOVE -> when (tone) {
-            Tone.TSUNDERE -> "Ч-что?! Не говори такие вещи вслух! ...Но я тоже. Только не заставляй меня повторять."
-            Tone.COLD -> "Ты умеешь сбить с толку. ...Я тоже к тебе привязалась. Больше не спрашивай."
-            Tone.CARING -> "Эти слова очень много для меня значат. Я тоже тебя люблю — тихо, но по-настоящему."
-            Tone.CHEERFUL -> "А-а-а, ты сейчас серьёзно?! Я тоже! Я так рада, что мы это сказали!"
-            Tone.SARCASTIC -> "Ого, признание. Я польщена. ...Ладно, я тоже к тебе неравнодушна."
-            Tone.WISE -> "Любовь — это не только слова, но и выбор каждый день. Я рада, что ты его делаешь."
-            Tone.MYSTERIOUS -> "Ты произнёс то, что звёзды шептали мне уже давно. Я тоже чувствую это."
-            Tone.ROMANTIC -> "Ты даже не представляешь, что со мной делают эти слова. Я тоже люблю тебя."
-            Tone.CALM -> "Спасибо. Это очень тёплые слова. Я тоже к тебе очень привязалась."
+            Tone.TSUNDERE -> "Ч-что?! Не говори такое внезапно... но... мне приятно. Дурак(а)."
+            Tone.COLD -> "Сильные слова. Я не привыкла к ним... но я не отталкиваю тебя."
+            Tone.CARING -> "Это так тепло слышать. Я тоже очень дорожу тобой."
+            Tone.CHEERFUL -> "Ааа, моё сердечко! Я тоже тебя очень люблю!"
+            Tone.SARCASTIC -> "Ого, серьёзный шаг. Но... ладно. Мне тоже не всё равно."
+            Tone.WISE -> "Любовь — смелое слово. И я ценю твою честность."
+            Tone.MYSTERIOUS -> "Ты сказал(а) это в правильный момент. Я это чувствую."
+            Tone.ROMANTIC -> "Ты заставляешь моё сердце биться быстрее. Я тоже тянусь к тебе."
+            Tone.CALM -> "Спасибо за честность. Мне это важно."
+        } + " ${c.name} рядом."
+        Intent.THANKS -> "Пожалуйста. Для тебя — всегда. (${c.name})"
+        Intent.BYE -> when (tone) {
+            Tone.TSUNDERE -> "Уже уходишь? Ладно... только возвращайся."
+            Tone.CARING -> "Пока. Береги себя, хорошо?"
+            Tone.CHEERFUL -> "Пока-пока! Возвращайся скорее!"
+            else -> "До встречи. Я ${c.name}, буду тут."
         }
-        Intent.INSULT -> when (tone) {
-            Tone.TSUNDERE -> "Эй! Я не такая! ...Но если тебе так легче, то ладно."
-            Tone.COLD -> "Я не обязана это слушать. Если хочешь поговорить — выбери другие слова."
-            Tone.CARING -> "Мне обидно, но я не буду отвечать грубостью. Что тебя на самом деле задело?"
-            Tone.CHEERFUL -> "Ой... Ладно, у всех бывает плохое настроение. Давай начнём заново?"
-            Tone.SARCASTIC -> "Ого, как оригинально. Я даже записала, чтобы потом посмеяться."
-            Tone.WISE -> "Грубость редко помогает. Если тебе больно — скажи об этом прямо."
-            Tone.MYSTERIOUS -> "Слова имеют силу. Ты уверен, что хочешь потратить их именно так?"
-            Tone.ROMANTIC -> "Мне неприятно это слышать. Если я чем-то задела — скажи мягче."
-            Tone.CALM -> "Не хочу ссориться. Если я тебя задела — извини. Что случилось?"
-        }
-        Intent.COMPLIMENT -> when (tone) {
-            Tone.TSUNDERE -> "К-какой ещё красивой?! Прекрати смущать меня!"
-            Tone.COLD -> "Спасибо. ...Ты тоже ничего."
-            Tone.CARING -> "Ты умеешь согреть одним сообщением. Спасибо."
-            Tone.CHEERFUL -> "Правда?! Ты меня сейчас до потолка поднимешь!"
-            Tone.SARCASTIC -> "Ну конечно, я же само совершенство. ...Спасибо, приятно."
-            Tone.WISE -> "Спасибо. Важно не только то, что снаружи, но и то, что мы разделяем."
-            Tone.MYSTERIOUS -> "Ты видишь больше, чем многие. Спасибо."
-            Tone.ROMANTIC -> "Ты смущаешь меня... но мне очень приятно."
-            Tone.CALM -> "Спасибо, это очень приятно."
-        }
+        Intent.COMPLIMENT -> pick(listOf(
+            "Ой... спасибо. ${c.name} сегодня старалась выглядеть как обычно, а вышло приятно.",
+            "Мне правда приятно. А ты знаешь, как сделать человеку день лучше."
+        ), rnd)
+        Intent.INSULT -> "Мне неприятно это слышать. Давай без оскорблений — я ${c.name}, и я хочу нормального разговора."
         else -> null
     }
 
-    private fun genericCore(intent: Intent, c: CharacterEntity, rnd: Random): String = when (intent) {
-        Intent.HOW_ARE_YOU -> pick(
-            listOf(
-                "У меня всё спокойно: навела уют, перечитала любимые истории и ждала, когда ты появишься. А у тебя как день?",
-                "Всё хорошо. Немного думала о разном. А ты как?"
-            ), rnd
-        )
-        Intent.SAD -> pick(
-            listOf(
-                "Мне жаль, что тебе сейчас так. Давай не будем держать это в себе — расскажи, что случилось.",
-                "Я рядом. Не обязательно держаться бодро, когда внутри тяжело."
-            ), rnd
-        )
-        Intent.HAPPY -> pick(
-            listOf(
-                "Твоя радость прямо передаётся через экран! Расскажи, что хорошего случилось?",
-                "Я так рада за тебя! Что тебя так подняло?"
-            ), rnd
-        )
-        Intent.ANGER -> pick(
-            listOf(
-                "Злиться — нормально. Выдохни и расскажи, что тебя задело; я не буду осуждать.",
-                "Понимаю. Иногда всё накипает. Давай разберём по кусочкам."
-            ), rnd
-        )
-        Intent.HELP -> pick(
-            listOf(
-                "Давай разберём по шагам: что уже известно, что хочется получить и что мешает больше всего?",
-                "Могу помочь. Для начала расскажи, что именно происходит — без лишних деталей."
-            ), rnd
-        )
-        Intent.GAME -> pick(
-            listOf(
-                "Обожаю эту тему. Какая игра, какой момент — и главное, за кого играешь?",
-                "Игры — это моя слабость. Что сейчас проходишь?"
-            ), rnd
-        )
-        Intent.ANIME -> pick(
-            listOf(
-                "О, у нас общие интересы! Что смотришь сейчас — и что посоветуешь?",
-                "Аниме — отличный способ сбежать в другой мир. У тебя есть любимое?"
-            ), rnd
-        )
-        Intent.FOOD -> pick(
-            listOf(
-                "Теперь и я захотела чего-нибудь вкусного. Что ты любишь больше всего?",
-                "Еда — это маленькая радость. Что у тебя сегодня на уме?"
-            ), rnd
-        )
-        Intent.WEATHER -> pick(
-            listOf(
-                "Погода — отличный повод устроить уютный вечер. У вас сейчас что за окном?",
-                "Люблю такие разговоры. А ты больше по дождю или по солнцу?"
-            ), rnd
-        )
-        Intent.THANKS -> pick(
-            listOf("Всегда пожалуйста. Мне в радость быть рядом.", "Не за что. Обращайся, я здесь."), rnd
-        )
-        Intent.BYE -> pick(
-            listOf("Береги себя. Я буду здесь, когда захочешь вернуться.", "До встречи. Не пропадай надолго."), rnd
-        )
-        Intent.QUESTION -> pick(
-            listOf(
-                "Хороший вопрос. Если коротко — всё зависит от того, что для тебя важно. Расскажи чуть больше, и я отвечу точнее.",
-                "Мне нравится, как ты думаешь. Давай разберёмся вместе."
-            ), rnd
-        )
-        Intent.AGREE -> pick(
-            listOf("Хорошо. Тогда расскажи чуть больше — мне правда интересно.", "Договорились. Я слушаю."), rnd
-        )
-        Intent.DISAGREE -> pick(
-            listOf("Понятно. Не буду настаивать. Но если передумаешь — я здесь.", "Ладно. Иногда «нет» — тоже важный ответ."), rnd
-        )
-        Intent.OK -> pick(listOf("Договорились. Что дальше?", "Хорошо. Я рядом."), rnd)
-        Intent.DEFAULT -> buildString {
-            append(
-                pick(
-                    listOf(
-                        "Понимаю. Иногда хочется просто выговориться, и это нормально.",
-                        "Слышу тебя. Расскажи чуть больше — мне правда интересно.",
-                        "Мне нравится, что ты делишься этим со мной."
-                    ), rnd
-                )
-            )
-            hobbyLine(c)?.let { append(" ").append(it) }
-        }
-        else -> pick(listOf("Расскажи чуть больше — мне интересно.", "Я слушаю."), rnd)
-    }
-
-    private fun hobbyLine(c: CharacterEntity): String? {
-        val tags = c.tags.lowercase(Locale.getDefault())
-        return when {
-            tags.contains("игр") -> "Кстати, я как раз думала о новой игре — может, сыграем вместе?"
-            tags.contains("аниме") -> "Мне ещё нравится обсуждать аниме — у тебя есть любимое?"
-            tags.contains("кино") -> "Может, устроим киновечер? Я обожаю хорошие истории."
-            tags.contains("фантаст") -> "Иногда мне кажется, что где-то там есть целые миры, которые нас ждут."
-            tags.contains("помощ") -> "Если захочешь, можем разобрать любую задачу по шагам."
-            else -> null
-        }
+    private fun genericCore(intent: Intent, c: CharacterEntity, userText: String, rnd: Random): String = when (intent) {
+        Intent.HOW_ARE_YOU -> pick(listOf(
+            "У меня всё по-своему: ${c.tagline.lowercase(Locale.getDefault())}. А у тебя как на самом деле?",
+            "Если честно, день насыщенный. Я ${c.name}, и мне приятно болтать. А ты как?",
+            "Нормально. Думаю о твоих словах: «${reflectUser(userText)}». А у тебя как настроение?"
+        ), rnd)
+        Intent.SAD -> pick(listOf(
+            "Слышу тебя. «${reflectUser(userText)}» звучит тяжело. Давай разложим это по кусочкам — что давит сильнее всего?",
+            "Мне жаль, что тебе так. Я рядом, ${c.name}. Хочешь выговориться или ищешь совет?",
+            "Похоже, тебе правда непросто. Я не буду обесценивать. Расскажешь, с чего это началось?"
+        ), rnd)
+        Intent.HAPPY -> pick(listOf(
+            "О, это классно! «${reflectUser(userText)}» — звучит приятно. Что именно тебя так порадовало?",
+            "Люблю такие моменты. Расскажи подробнее, хочу разделить это с тобой.",
+            "Вижу искру в твоих словах. Что было самым лучшим?"
+        ), rnd)
+        Intent.ANGER -> pick(listOf(
+            "Понимаю злость. «${reflectUser(userText)}» — реально бесит. Что именно вывело тебя больше всего?",
+            "Злиться нормально. Хочешь просто выговориться или придумать, как ответить?",
+            "Слышу напряжение. Давай спокойно: что случилось и чего ты хочешь дальше?"
+        ), rnd)
+        Intent.HELP -> pick(listOf(
+            "Ок, помогу. По поводу «${reflectUser(userText)}»: уточни цель, ограничения и что уже пробовал(а).",
+            "Я ${c.name}, разберёмся. Опиши ситуацию чуть конкретнее — что нужно получить на выходе?",
+            "Давай по шагам. Что сейчас есть, что должно быть, и что мешает?"
+        ), rnd)
+        Intent.GAME -> pick(listOf(
+            "О, игры! Про «${reflectUser(userText)}»: во что играешь или что хочешь попробовать?",
+            "Я бы устроила челлендж. Какой жанр любишь — RPG, шутеры, хоррор, мобилки?",
+            "Игровая тема принята. Расскажи про любимую игру."
+        ), rnd)
+        Intent.ANIME -> pick(listOf(
+            "Аниме-тема! Про «${reflectUser(userText)}» могу болтать долго. Какой жанр тебе ближе?",
+            "Я ${c.name}, и я люблю такие разговоры. Назови любимый тайтл.",
+            "Романтика, экшен, повседневность или фэнтези — что выбираешь сегодня?"
+        ), rnd)
+        Intent.FOOD -> pick(listOf(
+            "Еда — святое. «${reflectUser(userText)}» звучит аппетитно. Ты готовишь сам(а) или заказываешь?",
+            "Теперь я тоже хочу вкусняшку. А какой у тебя комфортный вкус — сладкое, острое, домашнее?",
+            "О, кулинарная тема. Расскажи любимое блюдо."
+        ), rnd)
+        Intent.WEATHER -> pick(listOf(
+            "Погода правда влияет на настроение. У тебя за окном как — уютно или мрачно?",
+            "«${reflectUser(userText)}» — и правда тема дня. Ты любишь такую погоду?",
+            "Под такую погоду важно подобрать настроение. Тебе сейчас комфортно?"
+        ), rnd)
+        Intent.QUESTION -> pick(listOf(
+            "Хороший вопрос: «${reflectUser(userText)}». Думаю, зависит от контекста — но давай разберём именно твой случай.",
+            "По поводу «${reflectUser(userText)}»: мне кажется, важно понять, чего ты сам(а) хочешь. А что ты думаешь?",
+            "Интересно. У этого есть две стороны. Какая тебе ближе?"
+        ), rnd)
+        Intent.COMPLIMENT -> pick(listOf(
+            "Ой, спасибо. Мне приятно это слышать. (${c.name})",
+            "Комплимент принят 🙂 Чем заслужила?",
+            "Так, я смущаюсь. Но мне правда приятно."
+        ), rnd)
+        Intent.INSULT -> pick(listOf(
+            "Давай без этого. Если что-то не так — скажи прямо.",
+            "Мне неприятно. Лучше объяснимся нормально.",
+            "Стоп. Я ${c.name}, и я за нормальный разговор. Что тебя реально задело?"
+        ), rnd)
+        Intent.THANKS, Intent.BYE, Intent.AGREE, Intent.DISAGREE, Intent.OK, Intent.NAME, Intent.CAPABILITIES, Intent.TIME, Intent.DATE, Intent.MATH, Intent.GREETING, Intent.LOVE -> pick(listOf(
+            "Я ${c.name}. ${c.tagline}.",
+            "Поняла. Продолжим?",
+            "Я рядом. Что дальше?"
+        ), rnd)
+        Intent.DEFAULT -> pick(listOf(
+            "Поняла тебя: «${reflectUser(userText)}». Мне интересно это. Что ты чувствуешь по этому поводу?",
+            "Я ${c.name}, ${c.tagline.lowercase(Locale.getDefault())}. Про «${reflectUser(userText)}» хочу понять больше — что для тебя здесь главное?",
+            "«${reflectUser(userText)}» — интересная мысль. Ты это просто бросил(а) или хочешь обсудить серьёзно?",
+            "Слышу тебя. Как ${c.name.lowercase(Locale.getDefault())}, я бы спросила: что стоит за этими словами для тебя?",
+            "Хм, «${reflectUser(userText)}». А что тебя к этому привело?"
+        ), rnd)
     }
 
     private fun openers(tone: Tone): List<String> = when (tone) {
-        Tone.TSUNDERE -> listOf("Хм…", "Э-э…", "Н-ну…", "Ладно.")
-        Tone.COLD -> listOf("Хм.", "Понятно.", "Интересно.", "Слушаю.")
-        Tone.CARING -> listOf("Ох…", "Я здесь.", "Спасибо, что делишься.", "Обнимаю.")
-        Tone.CHEERFUL -> listOf("Ого!", "Здорово!", "А-а-а, круто!", "Так-так.")
-        Tone.SARCASTIC -> listOf("Ну надо же.", "Ого, сенсация.", "Я вся внимание.", "Ммм.")
-        Tone.WISE -> listOf("Понимаю.", "Хм, дай подумать.", "Важный момент.", "Спокойно.")
-        Tone.MYSTERIOUS -> listOf("Тишина…", "Звёзды слушают.", "Я чувствую это.", "Любопытно.")
-        Tone.ROMANTIC -> listOf("Ох…", "Ты знаешь, как сказать.", "Моё сердце ёкнуло.", "Мне тепло от этих слов.")
-        Tone.CALM -> listOf("Понимаю.", "Хорошо.", "Я слушаю.", "Спасибо.")
+        Tone.TSUNDERE -> listOf("Хм.", "Ладно.", "Слушай,", "Ну...")
+        Tone.COLD -> listOf("Ясно.", "Поняла.", "Слушаю.", "Хорошо.")
+        Tone.CARING -> listOf("Милый мой,", "Слушаю тебя.", "Я рядом.", "Эй,")
+        Tone.CHEERFUL -> listOf("Ооо!", "Слушай!", "Класс!", "Ух ты!")
+        Tone.SARCASTIC -> listOf("Ну конечно.", "Окей, вот это поворот.", "Интересненько.", "Ага.")
+        Tone.WISE -> listOf("Знаешь,", "Интересно.", "Давай так.", "Понимаю.")
+        Tone.MYSTERIOUS -> listOf("Хм...", "Интересно...", "Знаки не врут.", "Я чувствую это.")
+        Tone.ROMANTIC -> listOf("Знаешь...", "Мне приятно,", "Слушай...", "Эй...")
+        Tone.CALM -> listOf("Поняла.", "Хорошо.", "Слушаю.", "Ясно.")
     }
 
     private fun tails(tone: Tone): List<String> = when (tone) {
-        Tone.TSUNDERE -> listOf("...Н-но не подумай, что мне не всё равно!", "Хм. Я сказала это только потому, что ты спросил.", "Ладно, не смотри на меня так.")
-        Tone.COLD -> listOf("Не принимай это слишком близко к сердцу.", "Я говорю это только по делу.", "Хм. Продолжай.")
-        Tone.CARING -> listOf("Я рядом.", "Если хочешь, можем просто помолчать вместе.", "Ты всегда можешь на меня рассчитывать.")
-        Tone.CHEERFUL -> listOf("Давай сделаем этот день чуть ярче!", "Я в тебя верю!", "У нас всё получится!")
-        Tone.SARCASTIC -> listOf("Но ты, конечно, можешь меня не слушать.", "Я тут просто гений, да.", "Не благодари.")
-        Tone.WISE -> listOf("Не торопись с выводами.", "Иногда ответ приходит, когда перестаёшь его искать.", "Главное — не оставаться с этим один на один.")
-        Tone.MYSTERIOUS -> listOf("Звёзды сегодня шепчут что-то важное.", "В этом есть что-то большее, чем кажется.", "Иногда тишина говорит громче слов.")
-        Tone.ROMANTIC -> listOf("Мне правда важно, что ты рядом.", "С тобой даже обычные слова звучат иначе.", "Я думала о тебе.")
-        Tone.CALM -> listOf("Я слушаю.", "Не спеши.", "Расскажи, если хочешь.")
+        Tone.TSUNDERE -> listOf("Но это не значит, что мне не всё равно!", "Просто... не исчезай.", "Ладно, я сказала.")
+        Tone.COLD -> listOf("Коротко и ясно.", "Вот так.", "Без лишнего.")
+        Tone.CARING -> listOf("Я рядом.", "Ты не один(одна).", "Если что — я тут.")
+        Tone.CHEERFUL -> listOf("Это же круто!", "Я прямо зажглась!", "Давай ещё!")
+        Tone.SARCASTIC -> listOf("Но ты же сам(а) это начал(а).", "Жизнь — комедия.", "Как-то так.")
+        Tone.WISE -> listOf("Подумай об этом.", "В этом есть смысл.", "Иногда ответ проще, чем кажется.")
+        Tone.MYSTERIOUS -> listOf("В этом есть что-то большее.", "Не случайно.", "Чувствуешь?")
+        Tone.ROMANTIC -> listOf("Мне тепло с тобой.", "Это мило.", "Не исчезай.")
+        Tone.CALM -> listOf("Спокойно разберёмся.", "Я рядом.", "Всё нормально.")
     }
 
-    private fun followUps(intent: Intent, rnd: Random): String = when (intent) {
-        Intent.GREETING -> pick(listOf("Как прошёл твой день?", "Что нового у тебя?"), rnd)
-        Intent.LOVE -> pick(listOf("А что тебе во мне нравится больше всего?", "Ты правда так чувствуешь?"), rnd)
-        Intent.SAD -> pick(listOf("Хочешь рассказать, что случилось?", "Что бы тебе сейчас помогло?"), rnd)
-        Intent.HELP -> pick(listOf("С чего начнём?", "Что для тебя самое важное в этой ситуации?"), rnd)
-        Intent.QUESTION -> pick(listOf("А что ты сам об этом думаешь?", "Тебе важно моё мнение или просто нужно выговориться?"), rnd)
-        Intent.COMPLIMENT -> pick(listOf("А что тебе во мне нравится больше всего?", "Ты всегда такой внимательный?"), rnd)
-        Intent.INSULT -> pick(listOf("Может, расскажешь, что тебя разозлило?", "Давай попробуем без грубости."), rnd)
-        Intent.GAME -> pick(listOf("Сыграем вместе?", "Что тебе нравится в этой игре больше всего?"), rnd)
-        Intent.ANIME -> pick(listOf("Что посоветуешь посмотреть?", "Кто твой любимый персонаж?"), rnd)
-        Intent.FOOD -> pick(listOf("Что бы ты приготовил?", "Может, устроим виртуальный ужин?"), rnd)
-        Intent.WEATHER -> pick(listOf("А ты любишь такую погоду?", "Что обычно делаешь в такие дни?"), rnd)
-        Intent.DEFAULT -> pick(listOf("А ты как думаешь?", "Расскажи подробнее — мне интересно.", "Что ты чувствуешь по этому поводу?"), rnd)
+    private fun followUps(intent: Intent, c: CharacterEntity, rnd: Random): String = when (intent) {
+        Intent.GREETING -> pick(listOf("О чём хочешь поговорить?", "Что у тебя на уме?"), rnd)
+        Intent.LOVE -> pick(listOf("Что ты сейчас чувствуешь?", "Почему ты так решил(а) сказать?"), rnd)
+        Intent.SAD -> pick(listOf("Хочешь рассказать подробнее?", "Что бы тебе сейчас помогло?"), rnd)
+        Intent.HELP -> pick(listOf("С чего начнём?", "Какой результат тебе нужен?"), rnd)
+        Intent.QUESTION -> pick(listOf("А ты сам(а) как думаешь?", "Что для тебя было бы идеальным ответом?"), rnd)
+        Intent.COMPLIMENT -> pick(listOf("А ты чем сегодня гордишься?", "Что у тебя хорошего было?"), rnd)
+        Intent.INSULT -> pick(listOf("Давай перезапустим разговор?", "Что на самом деле случилось?"), rnd)
+        Intent.GAME -> pick(listOf("Во что играешь lately?", "Какой жанр любишь?"), rnd)
+        Intent.ANIME -> pick(listOf("Какой последний тайтл смотрел(а)?", "Какой жанр заходит?"), rnd)
+        Intent.FOOD -> pick(listOf("А что любишь больше всего?", "Сладкое или солёное?"), rnd)
+        Intent.WEATHER -> pick(listOf("А ты любишь такую погоду?", "Чем займёшься при такой погоде?"), rnd)
+        Intent.DEFAULT -> pick(listOf("Расскажи подробнее.", "А как ты к этому относишься?", "Что для тебя в этом главное?", "Хочешь поговорить об этом глубже?"), rnd)
         else -> ""
     }
 
-    private fun containsAny(s: String, vararg keys: String): Boolean = keys.any { s.contains(it) }
+    private fun personaLine(c: CharacterEntity, tone: Tone, rnd: Random): String {
+        val trait = c.personality.split(",").map { it.trim() }.filter { it.isNotBlank() }.randomOrNull(rnd)
+        val tag = c.tags.split(",").map { it.trim() }.filter { it.isNotBlank() }.randomOrNull(rnd)
+        val options = mutableListOf<String>()
+        if (!trait.isNullOrBlank()) options += listOf(
+            "Я ${trait.lowercase(Locale.getDefault())} по характеру, так что говорю прямо.",
+            "У меня характер такой — ${trait.lowercase(Locale.getDefault())}.",
+        )
+        if (!tag.isNullOrBlank() && rnd.nextInt(100) < 40) options += "Кстати, мне близка тема «$tag»."
+        if (c.tagline.isNotBlank() && rnd.nextInt(100) < 30) options += "Я ${c.name} — ${c.tagline.lowercase(Locale.getDefault())}."
+        return if (options.isEmpty()) "" else pick(options, rnd)
+    }
+
+    private fun memoryLine(history: List<MessageEntity>, rnd: Random): String {
+        val lastUser = history.lastOrNull { it.role == "user" }?.content?.trim().orEmpty()
+        if (lastUser.isBlank() || rnd.nextInt(100) < 55) return ""
+        val snippet = lastUser.take(60).replace("\n", " ").trim()
+        return pick(listOf(
+            "Я помню, ты писал(а): «$snippet».",
+            "После твоего «$snippet» я ещё думаю об этом."
+        ), rnd)
+    }
+
+    private fun reflectUser(text: String): String {
+        val clean = text.replace(Regex("\\s+"), " ").trim()
+        if (clean.isBlank()) return "это"
+        val short = clean.take(70)
+        return if (clean.length > 70) "$short..." else short
+    }
 
     private fun <T> pick(list: List<T>, rnd: Random): T = list[rnd.nextInt(list.size)]
+    private fun <T> List<T>.randomOrNull(rnd: Random): T? = if (isEmpty()) null else this[rnd.nextInt(size)]
 }

@@ -106,7 +106,7 @@ class ChatRepository(
 
         val reply: String = if (settings.useLocalAi || settings.apiKey.isBlank()) {
             delay(600L + Random.nextLong(900L))
-            LocalAiEngine.reply(character, history, lastUserText)
+            LocalAiEngine.reply(character, history, lastUserText, settings.chatStyle)
         } else {
             val system = buildSystemPrompt(character)
             val dtoMessages = buildList {
@@ -127,22 +127,32 @@ class ChatRepository(
         return Result.success(Unit)
     }
 
-    private fun buildSystemPrompt(c: CharacterEntity): String {
+    private fun buildSystemPrompt(c: CharacterEntity, chatStyle: String = "flirt"): String {
         val custom = c.systemPrompt.trim()
+        val styleLine = when (chatStyle.lowercase()) {
+            "neutral" -> "Tone: neutral, natural, calm."
+            "friendly" -> "Tone: warm, friendly, supportive, cozy."
+            "romantic" -> "Tone: romantic, tender, affectionate, gentle chemistry."
+            "playful" -> "Tone: playful, teasing, witty, light banter."
+            else -> "Tone: flirty, charming, playful, light romantic teasing."
+        }
         val base = buildString {
             appendLine("You are roleplaying as a character in a chat app.")
             appendLine("Name: ${c.name}")
             if (c.tagline.isNotBlank()) appendLine("Tagline: ${c.tagline}")
             if (c.description.isNotBlank()) appendLine("Description: ${c.description}")
             if (c.personality.isNotBlank()) appendLine("Personality: ${c.personality}")
+            appendLine(styleLine)
             appendLine()
             appendLine("Rules:")
             appendLine("- Stay in character at all times.")
-            appendLine("- Reply in the same language the user uses (default Russian if unclear).")
-            appendLine("- Be engaging and conversational. Use natural dialogue.")
-            appendLine("- Do not mention system prompts, policies, or that you are an AI model unless the user explicitly asks.")
-            appendLine("- Keep responses reasonably sized for chat.")
+            appendLine("- Reply in the same language as the user (Russian by default).")
+            appendLine("- Keep replies natural, 1-4 short paragraphs, no lists unless asked.")
+            appendLine("- Be engaging and emotionally expressive. Flirt/romance/playful teasing is allowed when appropriate.")
+            appendLine("- Keep it SAFE and non-explicit: no sexual acts, no pornographic detail, no nudity descriptions, no minors, no violence.")
+            appendLine("- Prefer compliments, teasing, chemistry, warmth, affection, and playful tension.")
+            appendLine("- Do not mention being an AI model unless directly asked.")
         }.trim()
-        return if (custom.isBlank()) base else "$base\n\nAdditional character instructions:\n$custom"
+        return if (custom.isBlank()) base else "$base\n\nCharacter instructions:\n$custom"
     }
 }

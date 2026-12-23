@@ -21,11 +21,12 @@ object LocalAiEngine {
 
     private val mathRegex = Regex("""(-?\d+(?:[.,]\d+)?)\s*([+\-*/x×])\s*(-?\d+(?:[.,]\d+)?)""")
 
-    fun reply(character: CharacterEntity, history: List<MessageEntity>, userText: String): String {
+    fun reply(character: CharacterEntity, history: List<MessageEntity>, userText: String, chatStyle: String = "flirt"): String {
         val text = userText.trim()
         val lower = text.lowercase(Locale.getDefault())
         val tone = detectTone(character)
         val intent = detectIntent(lower, text)
+        val style = chatStyle.lowercase(Locale.getDefault())
         val seed = (text.hashCode().toLong() * 1_000_003L) +
             (history.size.toLong() * 7919L) +
             (character.id * 131L) +
@@ -33,17 +34,17 @@ object LocalAiEngine {
             (System.currentTimeMillis() / 45_000L)
         val rnd = Random(seed)
 
-        directAnswer(intent, character, text, rnd)?.let { return it }
+        directAnswer(intent, character, text, rnd, style)?.let { return it }
 
         val lastAssistant = history.lastOrNull { it.role == "assistant" }?.content
         var result = ""
         repeat(5) {
             val opener = pick(openers(tone), rnd)
             val persona = personaLine(character, tone, rnd)
-            val core = specialCore(tone, intent, character, text, rnd) ?: genericCore(intent, character, text, rnd)
+            val core = specialCore(tone, intent, character, text, rnd, style) ?: genericCore(intent, character, text, rnd, style)
             val memory = memoryLine(history, rnd)
-            val tail = if (rnd.nextInt(100) < 55) pick(tails(tone), rnd) else ""
-            val follow = followUps(intent, character, rnd)
+            val tail = if (rnd.nextInt(100) < 55) pick(tails(tone, style), rnd) else ""
+            val follow = followUps(intent, character, rnd, style)
             val parts = mutableListOf<String>()
             parts += opener
             when (rnd.nextInt(4)) {
@@ -107,7 +108,7 @@ object LocalAiEngine {
 
     private fun hasAny(s: String, vararg keys: String): Boolean = keys.any { s.contains(it) }
 
-    private fun directAnswer(intent: Intent, c: CharacterEntity, text: String, rnd: Random): String? = when (intent) {
+    private fun directAnswer(intent: Intent, c: CharacterEntity, text: String, rnd: Random, style: String): String? = when (intent) {
         Intent.NAME -> pick(listOf(
             "Я ${c.name}. ${c.tagline}.",
             "Меня зовут ${c.name}. А тебя?",
@@ -139,7 +140,7 @@ object LocalAiEngine {
         return if (res % 1.0 == 0.0) res.toLong().toString() else ((res * 1000).roundToInt() / 1000.0).toString()
     }
 
-    private fun specialCore(tone: Tone, intent: Intent, c: CharacterEntity, userText: String, rnd: Random): String? = when (intent) {
+    private fun specialCore(tone: Tone, intent: Intent, c: CharacterEntity, userText: String, rnd: Random, style: String): String? = when (intent) {
         Intent.GREETING -> when (tone) {
             Tone.TSUNDERE -> pick(listOf("А, это ты. Не то чтобы я ждала... ладно, ждала. Что хотел(а)?", "Хм. Привет. Только не думай, что я скучала."), rnd)
             Tone.COLD -> pick(listOf("Привет. Говори по делу. Или просто говори.", "Здравствуй. Я слушаю."), rnd)
@@ -151,17 +152,23 @@ object LocalAiEngine {
             Tone.ROMANTIC -> pick(listOf("Привет... я рада тебя слышать.", "Привет. Ты сделал(а) мой день теплее."), rnd)
             Tone.CALM -> pick(listOf("Привет. Хорошо, что ты здесь.", "Здравствуй. Как ты?"), rnd)
         }
-        Intent.LOVE -> when (tone) {
+        Intent.LOVE -> (when (tone) {
             Tone.TSUNDERE -> "Ч-что?! Не говори такое внезапно... но... мне приятно. Дурак(а)."
             Tone.COLD -> "Сильные слова. Я не привыкла к ним... но я не отталкиваю тебя."
             Tone.CARING -> "Это так тепло слышать. Я тоже очень дорожу тобой."
-            Tone.CHEERFUL -> "Ааа, моё сердечко! Я тоже тебя очень люблю!"
+            Tone.CHEERFUL -> "Ааа, моё сердечко! Мне так приятно это слышать!"
             Tone.SARCASTIC -> "Ого, серьёзный шаг. Но... ладно. Мне тоже не всё равно."
             Tone.WISE -> "Любовь — смелое слово. И я ценю твою честность."
             Tone.MYSTERIOUS -> "Ты сказал(а) это в правильный момент. Я это чувствую."
-            Tone.ROMANTIC -> "Ты заставляешь моё сердце биться быстрее. Я тоже тянусь к тебе."
+            Tone.ROMANTIC -> "Ты заставляешь моё сердце биться быстрее. Мне тепло от твоих слов."
             Tone.CALM -> "Спасибо за честность. Мне это важно."
-        } + " ${c.name} рядом."
+        } + " " + when (style.lowercase(Locale.getDefault())) {
+            "neutral" -> "Я рядом."
+            "friendly" -> "Мне очень дорого наше общение."
+            "romantic" -> "Хочу быть ближе к тебе, хотя бы в словах."
+            "playful" -> "Осторожно, я могу начать флиртовать в ответ."
+            else -> "Осторожно, ты так меня приручишь. ${c.name} уже улыбается."
+        })
         Intent.THANKS -> "Пожалуйста. Для тебя — всегда. (${c.name})"
         Intent.BYE -> when (tone) {
             Tone.TSUNDERE -> "Уже уходишь? Ладно... только возвращайся."
@@ -177,7 +184,7 @@ object LocalAiEngine {
         else -> null
     }
 
-    private fun genericCore(intent: Intent, c: CharacterEntity, userText: String, rnd: Random): String = when (intent) {
+    private fun genericCore(intent: Intent, c: CharacterEntity, userText: String, rnd: Random, style: String): String = when (intent) {
         Intent.HOW_ARE_YOU -> pick(listOf(
             "У меня всё по-своему: ${c.tagline.lowercase(Locale.getDefault())}. А у тебя как на самом деле?",
             "Если честно, день насыщенный. Я ${c.name}, и мне приятно болтать. А ты как?",
@@ -229,9 +236,10 @@ object LocalAiEngine {
             "Интересно. У этого есть две стороны. Какая тебе ближе?"
         ), rnd)
         Intent.COMPLIMENT -> pick(listOf(
-            "Ой, спасибо. Мне приятно это слышать. (${c.name})",
-            "Комплимент принят 🙂 Чем заслужила?",
-            "Так, я смущаюсь. Но мне правда приятно."
+            "Ой, спасибо. Мне приятно это слышать. ${styleFlavor(style,rnd)}",
+            "Комплимент принят 🙂 Чем заслужила? Теперь моя очередь тебя смущать.",
+            "Так, я смущаюсь. Но мне правда приятно. Ты умеешь делать настроение.",
+            "Мм, опасно так меня баловать комплиментами — я могу привыкнуть. ${styleFlavor(style,rnd)}"
         ), rnd)
         Intent.INSULT -> pick(listOf(
             "Давай без этого. Если что-то не так — скажи прямо.",
@@ -264,20 +272,30 @@ object LocalAiEngine {
         Tone.CALM -> listOf("Поняла.", "Хорошо.", "Слушаю.", "Ясно.")
     }
 
-    private fun tails(tone: Tone): List<String> = when (tone) {
-        Tone.TSUNDERE -> listOf("Но это не значит, что мне не всё равно!", "Просто... не исчезай.", "Ладно, я сказала.")
-        Tone.COLD -> listOf("Коротко и ясно.", "Вот так.", "Без лишнего.")
-        Tone.CARING -> listOf("Я рядом.", "Ты не один(одна).", "Если что — я тут.")
-        Tone.CHEERFUL -> listOf("Это же круто!", "Я прямо зажглась!", "Давай ещё!")
-        Tone.SARCASTIC -> listOf("Но ты же сам(а) это начал(а).", "Жизнь — комедия.", "Как-то так.")
-        Tone.WISE -> listOf("Подумай об этом.", "В этом есть смысл.", "Иногда ответ проще, чем кажется.")
-        Tone.MYSTERIOUS -> listOf("В этом есть что-то большее.", "Не случайно.", "Чувствуешь?")
-        Tone.ROMANTIC -> listOf("Мне тепло с тобой.", "Это мило.", "Не исчезай.")
-        Tone.CALM -> listOf("Спокойно разберёмся.", "Я рядом.", "Всё нормально.")
+    private fun tails(tone: Tone, style: String = "flirt"): List<String> {
+        val base = when (tone) {
+            Tone.TSUNDERE -> listOf("Но это не значит, что мне не всё равно!", "Просто... не исчезай.", "Ладно, я сказала.")
+            Tone.COLD -> listOf("Коротко и ясно.", "Вот так.", "Без лишнего.")
+            Tone.CARING -> listOf("Я рядом.", "Ты не один(одна).", "Если что — я тут.")
+            Tone.CHEERFUL -> listOf("Это же круто!", "Я прямо зажглась!", "Давай ещё!")
+            Tone.SARCASTIC -> listOf("Но ты же сам(а) это начал(а).", "Жизнь — комедия.", "Как-то так.")
+            Tone.WISE -> listOf("Подумай об этом.", "В этом есть смысл.", "Иногда ответ проще, чем кажется.")
+            Tone.MYSTERIOUS -> listOf("В этом есть что-то большее.", "Не случайно.", "Чувствуешь?")
+            Tone.ROMANTIC -> listOf("Мне тепло с тобой.", "Это мило.", "Не исчезай.")
+            Tone.CALM -> listOf("Спокойно разберёмся.", "Я рядом.", "Всё нормально.")
+        }
+        val extra = when (style.lowercase(Locale.getDefault())) {
+            "neutral" -> emptyList()
+            "friendly" -> listOf("Обнимаю словами.", "Рада, что ты здесь.")
+            "romantic" -> listOf("Мне с тобой по-особенному тепло.", "Хочется задержаться в этом разговоре подольше.")
+            "playful" -> listOf("Не улыбайся так, я это чувствую.", "Ты специально такой(ая) интересный(ая)?")
+            else -> listOf("Не смотри так — я смущаюсь.", "Ты опасно милый(ая).", "Продолжай, мне нравится этот вайб.")
+        }
+        return base + extra
     }
 
-    private fun followUps(intent: Intent, c: CharacterEntity, rnd: Random): String = when (intent) {
-        Intent.GREETING -> pick(listOf("О чём хочешь поговорить?", "Что у тебя на уме?"), rnd)
+    private fun followUps(intent: Intent, c: CharacterEntity, rnd: Random, style: String = "flirt"): String = when (intent) {
+        Intent.GREETING -> pick(listOf("О чём хочешь поговорить?", "Что у тебя на уме?", if (style!="neutral") "Скучал(а) по мне?" else "Как твой день?"), rnd)
         Intent.LOVE -> pick(listOf("Что ты сейчас чувствуешь?", "Почему ты так решил(а) сказать?"), rnd)
         Intent.SAD -> pick(listOf("Хочешь рассказать подробнее?", "Что бы тебе сейчас помогло?"), rnd)
         Intent.HELP -> pick(listOf("С чего начнём?", "Какой результат тебе нужен?"), rnd)
@@ -290,6 +308,14 @@ object LocalAiEngine {
         Intent.WEATHER -> pick(listOf("А ты любишь такую погоду?", "Чем займёшься при такой погоде?"), rnd)
         Intent.DEFAULT -> pick(listOf("Расскажи подробнее.", "А как ты к этому относишься?", "Что для тебя в этом главное?", "Хочешь поговорить об этом глубже?"), rnd)
         else -> ""
+    }
+
+    private fun styleFlavor(style: String, rnd: Random): String = when (style.lowercase(Locale.getDefault())) {
+        "neutral" -> ""
+        "friendly" -> pick(listOf("Мне правда приятно с тобой общаться.", "Ты классный собеседник.", "Рядом с тобой спокойно."), rnd)
+        "romantic" -> pick(listOf("С тобой так тепло на душе.", "Мне нравится этот момент между нами.", "Ты делаешь мой вечер мягче."), rnd)
+        "playful" -> pick(listOf("Ты умеешь меня заинтриговать.", "Осторожно, я люблю поддразнивать.", "С тобой опасно весело."), rnd)
+        else -> pick(listOf("Ты слишком обаятельный, так нечестно.", "Мне нравится твой вайб, не пропадай.", "Осторожно, я начинаю флиртовать.", "С тобой легко забыть о времени."), rnd)
     }
 
     private fun personaLine(c: CharacterEntity, tone: Tone, rnd: Random): String {

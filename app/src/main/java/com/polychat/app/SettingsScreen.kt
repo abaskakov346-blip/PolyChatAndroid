@@ -165,14 +165,15 @@ fun SettingsScreen(vm: MainViewModel, onBack: (() -> Unit)? = null) {
                 Column(Modifier.padding(14.dp)) {
                     Text("Стиль общения", fontWeight = FontWeight.SemiBold, color = TextPrimary)
                     Spacer(Modifier.height(4.dp))
-                    Text("Как девушки будут отвечать в чате (без 18+).", color = TextSecondary, fontSize = 12.sp)
+                    Text("Как девушки будут отвечать в чате. Режимы «Флирт/Романтичный/Дерзкий флирт» — игривые и тёплые, но без 18+ и пошлости.", color = TextSecondary, fontSize = 12.sp)
                     Spacer(Modifier.height(10.dp))
                     val styles = listOf(
                         "neutral" to "Нейтральный",
                         "friendly" to "Дружеский",
                         "flirt" to "Флирт",
                         "romantic" to "Романтичный",
-                        "playful" to "Игривый"
+                        "playful" to "Игривый",
+                        "spicy" to "Дерзкий флирт"
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         styles.chunked(2).forEach { rowItems ->

@@ -29,6 +29,8 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -55,14 +57,16 @@ fun SettingsScreen(vm: MainViewModel, onBack: (() -> Unit)? = null) {
     var apiKey by rememberSaveable { mutableStateOf("") }
     var model by rememberSaveable { mutableStateOf("") }
     var useLocalAi by rememberSaveable { mutableStateOf(true) }
+    var chatStyle by rememberSaveable { mutableStateOf("flirt") }
     var loaded by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(settings.baseUrl, settings.apiKey, settings.model, settings.useLocalAi, loaded) {
+    LaunchedEffect(settings.baseUrl, settings.apiKey, settings.model, settings.useLocalAi, settings.chatStyle, loaded) {
         if (!loaded) {
             baseUrl = settings.baseUrl
             apiKey = settings.apiKey
             model = settings.model
             useLocalAi = settings.useLocalAi
+            chatStyle = settings.chatStyle
             loaded = true
         }
     }
@@ -157,9 +161,44 @@ fun SettingsScreen(vm: MainViewModel, onBack: (() -> Unit)? = null) {
                 singleLine = true
             )
 
+            Surface(color = Surface2, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp)) {
+                    Text("Стиль общения", fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                    Spacer(Modifier.height(4.dp))
+                    Text("Как девушки будут отвечать в чате (без 18+).", color = TextSecondary, fontSize = 12.sp)
+                    Spacer(Modifier.height(10.dp))
+                    val styles = listOf(
+                        "neutral" to "Нейтральный",
+                        "friendly" to "Дружеский",
+                        "flirt" to "Флирт",
+                        "romantic" to "Романтичный",
+                        "playful" to "Игривый"
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        styles.chunked(2).forEach { rowItems ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                rowItems.forEach { (key, label) ->
+                                    FilterChip(
+                                        selected = chatStyle == key,
+                                        onClick = { chatStyle = key },
+                                        label = { Text(label) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = Purple,
+                                            selectedLabelColor = Color.White,
+                                            containerColor = Color(0xFF1A1A22),
+                                            labelColor = TextPrimary
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             Spacer(Modifier.height(4.dp))
             Button(
-                onClick = { vm.saveSettings(baseUrl, apiKey, model, useLocalAi) { onBack?.invoke() } },
+                onClick = { vm.saveSettings(baseUrl, apiKey, model, useLocalAi, chatStyle) { onBack?.invoke() } },
                 modifier = Modifier.fillMaxWidth().height(50.dp),
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Purple, contentColor = Color.White)

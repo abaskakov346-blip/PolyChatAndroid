@@ -57,10 +57,11 @@ class MainViewModel(
         apiKey: String,
         model: String,
         useLocalAi: Boolean,
+        chatStyle: String,
         onDone: () -> Unit = {}
     ) {
         viewModelScope.launch {
-            settingsStore.save(baseUrl, apiKey, model, useLocalAi)
+            settingsStore.save(baseUrl, apiKey, model, useLocalAi, chatStyle)
             onDone()
         }
     }

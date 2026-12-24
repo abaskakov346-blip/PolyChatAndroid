@@ -54,7 +54,6 @@ class ChatRepository(
         val seeds = GirlCharacters.list()
         if (existing == 0) {
             seeds.forEach { db.characterDao().insert(it) }
-            val inserted = db.characterDao().getAllNames().toSet() // ensure inserted
             seeds.forEach { s ->
                 val row = db.characterDao().getByName(s.name) ?: return@forEach
                 if (s.greeting.isNotBlank()) {
@@ -63,11 +62,33 @@ class ChatRepository(
                     )
                 }
             }
-        } else if (existing < 50) {
-            // Дополняем старый маленький каталог до полного (без дублей).
+        } else {
+            // Дополняем каталог и обновляем карточки встроенных персонажей (аватар/описание/стиль),
+            // чтобы исправления применялись и на уже установленных сборках.
             seeds.forEach { s ->
-                if (db.characterDao().getByName(s.name) == null) {
-                    db.characterDao().insert(s)
+                val row = db.characterDao().getByName(s.name)
+                if (row == null) {
+                    val id = db.characterDao().insert(s)
+                    if (s.greeting.isNotBlank()) {
+                        db.messageDao().insert(
+                            MessageEntity(characterId = id, role = "assistant", content = s.greeting.trim())
+                        )
+                    }
+                } else if (row.creatorName == "PolyChat" || row.avatarUri.startsWith("file:///android_asset/avatars/")) {
+                    db.characterDao().update(
+                        row.copy(
+                            tagline = s.tagline,
+                            description = s.description,
+                            personality = s.personality,
+                            greeting = s.greeting,
+                            systemPrompt = s.systemPrompt,
+                            tags = s.tags,
+                            avatarColor = s.avatarColor,
+                            avatarUri = s.avatarUri,
+                            avatarEmoji = s.avatarEmoji,
+                            creatorName = s.creatorName
+                        )
+                    )
                 }
             }
         }
@@ -108,7 +129,7 @@ class ChatRepository(
             delay(600L + Random.nextLong(900L))
             LocalAiEngine.reply(character, history, lastUserText, settings.chatStyle)
         } else {
-            val system = buildSystemPrompt(character)
+            val system = buildSystemPrompt(character, settings.chatStyle)
             val dtoMessages = buildList {
                 add(ChatMessageDto("system", system))
                 history.takeLast(40).forEach { m ->
@@ -119,7 +140,7 @@ class ChatRepository(
             runCatching { api.complete(settings, dtoMessages) }.getOrElse {
                 // Если API недоступен — бот всё равно ответит встроенным ИИ.
                 delay(500L)
-                LocalAiEngine.reply(character, history, lastUserText)
+                LocalAiEngine.reply(character, history, lastUserText, settings.chatStyle)
             }
         }
 
